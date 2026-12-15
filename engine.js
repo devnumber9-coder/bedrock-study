@@ -26,7 +26,25 @@ const DEF = () => ({v:1, xp:0, srs:{}, qs:{}, read:{}, badges:{}, bosses:{}, bes
   day:{date:'', xp:0, cards:0, qc:0, read:0, boss:0, blitz:0, lab:0, match:0, story:0, blitzBest:0, newDone:0, goalHit:0, mis:{}},
   streak:{n:0, last:''}, stats:{reviews:0, comboBest:0, ai:0, perfectLab:0}, set:{newPerDay:20, goal:200, sound:1, reverse:0, exam:EX.date || ''}, upd:0});
 let S = DEF();
-function fix(o) { const d = DEF(); if (!o || typeof o !== 'object') return d; for (const k in d) { if (o[k] == null) o[k] = d[k]; else if (d[k] && typeof d[k] === 'object' && !Array.isArray(d[k])) o[k] = Object.assign({}, d[k], o[k]); } return o; }
+/* fix(): fills in missing fields and drops anything malformed, so an old save or a bad backup code can't break the app */
+const OKID = x => typeof x === 'string' && /^[\w.:-]{1,64}$/.test(x);
+const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
+function fix(o) {
+  const d = DEF(); if (!isObj(o)) return d;
+  for (const k in d) {
+    if (o[k] == null) o[k] = d[k];
+    else if (Array.isArray(d[k])) { if (!Array.isArray(o[k])) o[k] = d[k]; }
+    else if (isObj(d[k])) o[k] = isObj(o[k]) ? Object.assign({}, d[k], o[k]) : d[k];
+    else if (typeof d[k] === 'number' && !Number.isFinite(o[k])) o[k] = d[k];
+  }
+  o.custom = o.custom.filter(c => isObj(c) && OKID(c.id) && typeof c.q === 'string' && typeof c.a === 'string').map(c => Object.assign(c, {o:String(c.o || '')}));
+  o.cq = o.cq.filter(q => isObj(q) && OKID(q.id) && typeof q.q === 'string' && Array.isArray(q.o) && q.o.length >= 2 && q.o.every(x => typeof x === 'string') && Number.isInteger(q.a) && q.a >= 0 && q.a < q.o.length).map(q => Object.assign(q, {e:String(q.e || '')}));
+  o.exams = o.exams.filter(e => isObj(e) && Number.isFinite(e.ts));
+  ['srs', 'qs', 'story'].forEach(f => { for (const k in o[f]) if (!isObj(o[f][k])) delete o[f][k]; });
+  if (o.exam && !(isObj(o.exam) && Array.isArray(o.exam.ids) && Array.isArray(o.exam.orders) && isObj(o.exam.ans) && o.exam.ids.length === o.exam.orders.length && o.exam.ids.length)) o.exam = null;
+  if (!isObj(o.day.mis)) o.day.mis = {};
+  return o;
+}
 let syncT = null;
 function save() { S.upd = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} clearTimeout(syncT); syncT = setTimeout(pushSync, 3500); }
 function ensureDay() { const t = dayStr(dayNum()); if (S.day.date !== t) S.day = Object.assign(DEF().day, {date:t}); }
@@ -703,7 +721,7 @@ function rapidAns(k) {
 VIEWS['base:mission'] = () => {
   const ms = V.ms, n = NODE[ms.id], a = actOf(n);
   const head = `<div class="row" style="justify-content:space-between">${backBtn('Leave mission', 'storyhome')}<span class="muted" style="font-size:14px">Act ${a.n}: ${esc(a.title)}</span></div>`;
-  const tot = n.steps.length + (ms.checks.length || 3);
+  const tot = (n.steps || []).length + (ms.checks.length || 3);
   const shead = (k, lab) => `<div class="sthead"><button class="xb" data-act="storyhome" aria-label="Leave mission">\u2715</button><div style="flex:1">${bar(k / tot)}</div><span class="muted">${lab}</span></div>`;
   if (ms.phase === 'brief') {
     const lines = n.brief.slice(0, ms.li), all = ms.li >= n.brief.length;
@@ -1517,6 +1535,8 @@ async function loadCampaign(id, first) {
   try { const r = localStorage.getItem(KEY); if (r) S = fix(JSON.parse(r)); } catch (e) {}
   if (!S.set.exam) S.set.exam = EX.date || '';
   index(); buildOrder(); buildBadges();
+  /* a paused mock exam whose questions no longer exist (content update) can't be resumed */
+  if (S.exam && S.exam.ids.some(id => !Q[id])) S.exam = null;
   if (CAMP) try { localStorage.setItem(campKey(), CAMP.id); } catch (e) {}
   if (first) { const t = location.hash.slice(1); V = {tab:TABS.includes(t) ? t : 'today', sub:null}; }
   else { V = {tab:'today', sub:null}; setHash('today'); }
