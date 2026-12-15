@@ -1,0 +1,24 @@
+{
+ "app": "bedrock",
+ "default": "core1",
+ "list": [
+  {
+   "id": "core1",
+   "file": "pack-core1.json",
+   "key": "bedrock1",
+   "doc": "progress-core1",
+   "label": "Core 1",
+   "code": "220-1201",
+   "sub": "Bench week"
+  },
+  {
+   "id": "core2",
+   "file": "pack.json",
+   "key": "bedrock2",
+   "doc": "progress",
+   "label": "Core 2",
+   "code": "220-1202",
+   "sub": "Help desk"
+  }
+ ]
+}
