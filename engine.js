@@ -36,8 +36,15 @@ let DBREF = null, REMOTE_OK = false, SYNC = 'device', AI = null, DBH = null, UID
 /* each campaign keeps its own progress: its own localStorage key (pack meta.id) and its own private cloud doc */
 function bindSync() { REMOTE_OK = false; SYNC = 'device'; DBREF = null; if (DBH && UID) { DBREF = DBH.doc('data/users/' + UID + '/' + (CAMP && CAMP.doc || 'progress')); pullSync(); } }
 function mergeState(a, b) {
-  const nw = (a.upd || 0) >= (b.upd || 0) ? a : b, od = nw === a ? b : a;
+  const nw = (a.upd || 0) >= (b.upd || 0) ? a : b, od0 = nw === a ? b : a;
   const r = fix(JSON.parse(JSON.stringify(nw)));
+  /* a reset on any device wins over older data from another device */
+  const rst = {}; [a.rst || {}, b.rst || {}].forEach(x => { for (const k in x) rst[k] = Math.max(rst[k] || 0, x[k]); }); r.rst = rst;
+  const ou = od0.upd || 0, od = Object.assign({}, od0);
+  if (ou < (rst.all || 0)) return r;
+  if (ou < (rst.cards || 0)) od.srs = {};
+  if (ou < (rst.tests || 0)) { od.qs = {}; od.exams = []; }
+  if (ou < (rst.story || 0)) { od.story = {}; od.bosses = {}; }
   for (const k in od.srs || {}) if (!r.srs[k] || (od.srs[k].t || 0) > (r.srs[k].t || 0)) r.srs[k] = od.srs[k];
   for (const k in od.qs || {}) if (!r.qs[k] || (od.qs[k].t || 0) > (r.qs[k].t || 0)) r.qs[k] = od.qs[k];
   ['read', 'badges', 'bosses'].forEach(f => { for (const k in od[f] || {}) if (!r[f][k]) r[f][k] = od[f][k]; });
@@ -93,15 +100,138 @@ const streakNow = () => { const t = dayNum(), l = parseDay(S.streak.last); if (l
 const daysLeft = () => { const e = parseDay(S.set.exam); return e == null ? null : e - dayNum(); };
 const mult = c => c >= 20 ? 3 : c >= 10 ? 2 : c >= 5 ? 1.5 : 1;
 
-let AC = null;
-function tone(fs, dur = .08, type = 'square', vol = .04) {
-  if (!S.set.sound) return;
-  try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); const t = AC.currentTime;
-    fs.forEach((f, i) => { const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(vol, t + i * dur); g.gain.exponentialRampToValueAtTime(.0001, t + (i + 1) * dur); o.connect(g); g.connect(AC.destination); o.start(t + i * dur); o.stop(t + (i + 1) * dur + .02); });
-  } catch (e) {}
+/* ============ sound: effects, boss music, background sound ============
+   App-wide audio prefs (shared by every campaign) live in their own localStorage key. Everything is synthesised,
+   so it works offline with no audio files. */
+const AUKEY = 'bedrock-audio';
+const AUDEF = {mute:0, vol:70, sfx:1, music:1, amb:'off', ambVol:40, haptic:1};
+let AUP = Object.assign({}, AUDEF);
+try { Object.assign(AUP, JSON.parse(localStorage.getItem(AUKEY) || '{}')); } catch (e) {}
+const saveAud = () => { try { localStorage.setItem(AUKEY, JSON.stringify(AUP)); } catch (e) {} };
+let AC = null, AG = null, NOISE = null;
+function actx() {
+  if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; }
+    const g = n => { const x = AC.createGain(); x.connect(n); return x; };
+    const master = g(AC.destination); AG = {master, sfx:g(master), mus:g(master), amb:g(master)};
+    const b = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate), d = b.getChannelData(0); for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1; NOISE = b;
+    applyAudio(); }
+  if (AC.state === 'suspended' && document.visibilityState === 'visible') AC.resume().catch(() => {});
+  return AC;
 }
-const SFX = {ok:() => tone([660, 880]), no:() => tone([196, 147], .12, 'sawtooth', .03), flip:() => tone([520], .035, 'triangle', .03), blip:() => tone([880], .03, 'square', .02), combo:() => tone([523, 659, 784, 1047], .06), lvl:() => tone([523, 659, 784, 1047, 1319], .1), win:() => tone([392, 523, 659, 784, 1047, 1319], .09)};
-const buzz = n => { try { navigator.vibrate && navigator.vibrate(n); } catch (e) {} };
+function applyAudio() {
+  if (!AG) return; const t = AC.currentTime, v = AUP.vol / 100;
+  AG.master.gain.setTargetAtTime(AUP.mute ? 0 : 1, t, .02);
+  AG.sfx.gain.setTargetAtTime(AUP.sfx ? v * .9 : 0, t, .02);
+  AG.mus.gain.setTargetAtTime(AUP.music ? v * .55 : 0, t, .05);
+  AG.amb.gain.setTargetAtTime(AUP.amb === 'off' ? 0 : (AUP.ambVol / 100) * (MUS ? .35 : 1), t, .3);
+}
+const sfxOn = () => !AUP.mute && AUP.sfx && AUP.vol > 0;
+function tone(fs, dur = .08, type = 'sine', vol = .12, opt = {}) {
+  if (!sfxOn() || !actx()) return;
+  const t = AC.currentTime + .005;
+  fs.forEach((f, i) => { const o = AC.createOscillator(), g = AC.createGain(), st = t + i * dur * (opt.gap || 1);
+    o.type = type; o.frequency.setValueAtTime(f, st); if (opt.slide) o.frequency.exponentialRampToValueAtTime(f * opt.slide, st + dur);
+    g.gain.setValueAtTime(.0001, st); g.gain.exponentialRampToValueAtTime(vol, st + .008); g.gain.exponentialRampToValueAtTime(.0001, st + dur * (opt.tail || 1.6));
+    o.connect(g); g.connect(AG.sfx); o.start(st); o.stop(st + dur * (opt.tail || 1.6) + .05); });
+}
+function noiseHit(dur, freq, vol, type = 'highpass', dest) {
+  if (!actx()) return; const t = AC.currentTime, src = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  src.buffer = NOISE; src.playbackRate.value = .8 + Math.random() * .4; f.type = type; f.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  src.connect(f); f.connect(g); g.connect(dest || AG.sfx); src.start(t, Math.random() * 1.5); src.stop(t + dur + .02);
+}
+const SFX = {
+  ok:() => tone([784, 1175], .07, 'sine', .14, {tail:3}),                       // soft two-note chime
+  no:() => { tone([140], .14, 'triangle', .22, {slide:.55, tail:1.3}); if (sfxOn()) noiseHit(.06, 300, .05, 'lowpass'); }, // low thunk
+  key:() => { if (sfxOn()) noiseHit(.025, 2500 + Math.random() * 1500, .05); },   // keyboard click
+  flip:() => { if (sfxOn()) noiseHit(.05, 1400, .035, 'bandpass'); },
+  blip:() => tone([1046], .03, 'sine', .06),
+  combo:() => tone([659, 784, 988, 1319], .055, 'triangle', .1),
+  lvl:() => { tone([523, 659, 784, 1047], .11, 'square', .05, {tail:1.2}); setTimeout(() => tone([1047, 1319, 1568], .16, 'triangle', .1, {gap:0, tail:4}), 470); },
+  win:() => tone([523, 659, 784, 1047, 1319], .08, 'triangle', .1, {tail:2.2})
+};
+const buzz = n => { if (!AUP.haptic) return; try { navigator.vibrate && navigator.vibrate(n); } catch (e) {} };
+
+/* boss fight loop: 16-step chiptune, scheduled ahead on the audio clock */
+let MUS = null;
+const BOSS_BASS = [45, 45, 57, 45, 48, 48, 60, 48, 43, 43, 55, 43, 44, 44, 56, 47];
+const BOSS_LEAD = [69, 0, 72, 76, 0, 74, 72, 0, 67, 0, 71, 74, 0, 72, 71, 68];
+const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+function musNote(m, t, len, type, vol) { const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.value = mtof(m);
+  g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + len);
+  o.connect(g); g.connect(AG.mus); o.start(t); o.stop(t + len + .02); }
+function startBossMusic() {
+  if (MUS || !AUP.music || AUP.mute || !actx()) return;
+  const step = 60 / 150 / 2; let n = 0, next = AC.currentTime + .05;
+  MUS = setInterval(() => { while (next < AC.currentTime + .25) { const k = n % 16, bar = Math.floor(n / 16) % 4;
+      musNote(BOSS_BASS[k] + (bar === 3 ? 2 : 0), next, step * .9, 'square', .05);
+      if (BOSS_LEAD[k] && bar % 2 === 1) musNote(BOSS_LEAD[k], next, step * .8, 'triangle', .06);
+      if (k % 4 === 0) { const t = next, o = AC.createOscillator(), g = AC.createGain(); o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(40, t + .12); g.gain.setValueAtTime(.18, t); g.gain.exponentialRampToValueAtTime(.0001, t + .14); o.connect(g); g.connect(AG.mus); o.start(t); o.stop(t + .16); }
+      if (k % 2 === 1) noiseHit(.03, 6000, .025, 'highpass', AG.mus);
+      next += step; n++; } }, 60);
+  applyAudio();
+}
+function stopBossMusic() { if (MUS) { clearInterval(MUS); MUS = null; applyAudio(); } }
+function syncMusic() { const boss = V.sub === 'boss' && V.b && !V.b.end && !V.b.over; if (boss && AUP.music && !AUP.mute) startBossMusic(); else stopBossMusic(); }
+
+/* background sound: office hum, rain, lo-fi (no lyrics). Off by default. */
+let AMB = null;
+function stopAmb() { if (!AMB) return; clearInterval(AMB.timer); AMB.nodes.forEach(nd => { try { nd.stop ? nd.stop() : nd.disconnect(); } catch (e) {} }); AMB = null; }
+function loopNoise(filterType, freq, q, vol, rate = 1) { const src = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  src.buffer = NOISE; src.loop = true; src.playbackRate.value = rate; f.type = filterType; f.frequency.value = freq; if (q) f.Q.value = q; g.gain.value = vol;
+  src.connect(f); f.connect(g); g.connect(AG.amb); src.start(); return [src, g]; }
+function startAmb() {
+  stopAmb(); if (AUP.amb === 'off' || !actx()) { applyAudio(); return; }
+  const nodes = [], kind = AUP.amb; let timer = null;
+  if (kind === 'hum') {
+    nodes.push(...loopNoise('lowpass', 320, 0, .5, .5));
+    [60, 120].forEach((f, i) => { const o = AC.createOscillator(), g = AC.createGain(); o.frequency.value = f; g.gain.value = i ? .012 : .03; o.connect(g); g.connect(AG.amb); o.start(); nodes.push(o, g); });
+    nodes.push(...loopNoise('bandpass', 2200, 2, .02));
+  } else if (kind === 'rain') {
+    nodes.push(...loopNoise('bandpass', 1100, .6, .35));
+    nodes.push(...loopNoise('highpass', 5000, 0, .06));
+    timer = setInterval(() => { if (Math.random() < .5) noiseHit(.03 + Math.random() * .03, 1500 + Math.random() * 3000, .05 + Math.random() * .06, 'bandpass', AG.amb); }, 90);
+  } else if (kind === 'lofi') {
+    const chords = [[57, 60, 64, 67], [53, 57, 60, 64], [48, 52, 55, 59], [55, 59, 62, 65]], beat = 60 / 72; let n = 0, next = AC.currentTime + .1;
+    const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1100; lp.connect(AG.amb); nodes.push(lp);
+    nodes.push(...loopNoise('highpass', 3000, 0, .012));
+    timer = setInterval(() => { while (next < AC.currentTime + .4) { const k = n % 16, ch = chords[Math.floor(n / 16) % 4];
+        if (k === 0) ch.forEach(m => { const o = AC.createOscillator(), g = AC.createGain(); o.type = 'triangle'; o.frequency.value = mtof(m); o.detune.value = Math.random() * 8 - 4;
+          g.gain.setValueAtTime(.0001, next); g.gain.exponentialRampToValueAtTime(.05, next + .4); g.gain.exponentialRampToValueAtTime(.0001, next + beat * 4); o.connect(g); g.connect(lp); o.start(next); o.stop(next + beat * 4 + .1); });
+        if (k % 8 === 0 || k === 11) { const o = AC.createOscillator(), g = AC.createGain(); o.frequency.setValueAtTime(90, next); o.frequency.exponentialRampToValueAtTime(40, next + .15); g.gain.setValueAtTime(.25, next); g.gain.exponentialRampToValueAtTime(.0001, next + .25); o.connect(g); g.connect(AG.amb); o.start(next); o.stop(next + .3); }
+        if (k % 4 === 2) noiseHit(.04, 7000, .03, 'highpass', AG.amb);
+        if (Math.random() < .08) noiseHit(.01, 2000, .05, 'highpass', AG.amb);
+        next += beat / 4; n++; } }, 100);
+  }
+  AMB = {kind, nodes, timer}; applyAudio();
+}
+function syncAmb() { if (AUP.amb === 'off' || AUP.mute) stopAmb(); else if (!AMB || AMB.kind !== AUP.amb) startAmb(); }
+document.addEventListener('pointerdown', () => { if (AUP.amb !== 'off' && !AUP.mute && !AMB) { actx(); syncAmb(); } }, {passive:true});
+document.addEventListener('visibilitychange', () => { if (!AC) return; if (document.visibilityState === 'hidden') AC.suspend().catch(() => {}); else AC.resume().catch(() => {}); });
+function setAud(k, v) { AUP[k] = v; saveAud(); actx(); applyAudio(); syncAmb(); syncMusic(); muteIcon(); }
+function muteIcon() { const b = $('#hMute'); if (!b) return; b.setAttribute('aria-pressed', AUP.mute ? 'true' : 'false'); b.setAttribute('aria-label', AUP.mute ? 'Turn sound on' : 'Mute sound'); b.innerHTML = AUP.mute ? ICO.mute : ICO.spk; }
+
+/* confetti for big moments (skipped when the device asks for reduced motion) */
+function confetti(n = 70) {
+  if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = document.createElement('div'); box.className = 'confetti'; box.setAttribute('aria-hidden', 'true');
+  const cols = ['var(--acc)', 'var(--d1)', 'var(--d2)', 'var(--d3)', 'var(--d4)', 'var(--ink)'];
+  for (let k = 0; k < n; k++) { const i = document.createElement('i'); i.style.left = (Math.random() * 100) + '%'; i.style.background = cols[k % cols.length];
+    i.style.setProperty('--dx', (Math.random() * 160 - 80) + 'px'); i.style.setProperty('--r', (Math.random() * 720 - 360) + 'deg');
+    i.style.animationDelay = (Math.random() * .35) + 's'; i.style.animationDuration = (1.4 + Math.random() * 1.1) + 's'; if (k % 3 === 0) i.style.borderRadius = '50%'; box.appendChild(i); }
+  document.body.appendChild(box); setTimeout(() => box.remove(), 3200);
+}
+function celebrate(msg) { confetti(); SFX.lvl(); buzz([40, 30, 40, 30, 80]); if (msg) setTimeout(() => toast(msg), 300); }
+
+/* numbers that count up after a render: <span data-count="N" data-ck="key"> */
+const COUNTS = {};
+function runCounts() {
+  VIEW.querySelectorAll('[data-count]').forEach(el => { const to = +el.dataset.count, k = el.dataset.ck, from = COUNTS[k] == null ? to : COUNTS[k]; COUNTS[k] = to;
+    if (from === to || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { el.textContent = to; return; }
+    const t0 = performance.now(), d = 700; el.classList.add('counting');
+    const tick = now => { const p = Math.min(1, (now - t0) / d), e = 1 - Math.pow(1 - p, 3); el.textContent = Math.round(from + (to - from) * e); if (p < 1) requestAnimationFrame(tick); else el.classList.remove('counting'); };
+    el.textContent = from; requestAnimationFrame(tick); });
+}
 function toast(m) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 2400); }
 function popXP(n, x, y) { const p = document.createElement('div'); p.className = 'pop'; p.textContent = '+' + n; p.style.left = (x - 20) + 'px'; p.style.top = (y - 20) + 'px'; document.body.appendChild(p); setTimeout(() => p.remove(), 950); }
 
@@ -122,7 +252,7 @@ function addXP(n, x, y) {
   hud();
 }
 function levelUp(L) {
-  SFX.lvl(); buzz([30, 40, 30]);
+  SFX.lvl(); buzz([30, 40, 30]); confetti(50);
   const el = document.createElement('div'); el.className = 'lvup';
   el.innerHTML = `<div class="pan">${sprite('up')}<h1 class="ttl" style="color:var(--acc)">Level ${L}</h1><p class="sub" style="margin-inline:auto">You're now ${esc(rank(L))}.</p><button class="btn wide" style="margin-top:16px">Keep going</button></div>`;
   el.addEventListener('click', () => el.remove()); document.body.appendChild(el);
@@ -218,7 +348,7 @@ const heart = on => `<svg viewBox="0 0 24 24" fill="${on ? 'var(--bad)' : 'none'
 const BOSS = id => P.story.bosses.find(b => b.id === id);
 
 /* ============ routing ============ */
-const TABS = ['today', 'base', 'cards', 'learn', 'play', 'me'];
+const TABS = ['today', 'base', 'cards', 'learn', 'play', 'me', 'settings'];
 let V = {tab:'today', sub:null}, TIMER = null;
 const stopTimers = () => { clearInterval(TIMER); TIMER = null; stopRapid(); };
 const busy = () => ['session', 'blitz', 'match', 'boss', 'drill', 'exam', 'mission'].includes(V.sub);
@@ -232,6 +362,7 @@ function hud() {
   set('#hBrand', P.meta.brand || 'BEDROCK');
   const cb = $('#hCamp'); if (cb) { cb.hidden = !(CAMPS && CAMPS.list.length > 1); set('#hCampL', CAMP ? CAMP.label : ''); }
   const g = $('#hMe'); if (g) g.setAttribute('aria-current', V.tab === 'me' ? 'page' : 'false');
+  const gs = $('#hSet'); if (gs) gs.setAttribute('aria-current', V.tab === 'settings' ? 'page' : 'false');
 }
 const VIEWS = {};
 function render() {
@@ -241,6 +372,7 @@ function render() {
   document.body.classList.toggle('focus', V.sub === 'mission' && V.ms && V.ms.phase !== 'debrief');
   VIEW.innerHTML = (VIEWS[V.tab + ':' + V.sub] || VIEWS[V.tab])();
   if (V.sub === 'session') bindSwipe();
+  runCounts(); syncMusic(); muteIcon();
   const sc = SC(); if (sc && sc.s.t === 'rapid' && sc.st.go && !sc.st.done && !RAPID) startRapid();
   const f = VIEW.querySelector('[data-autofocus]'); if (f) setTimeout(() => f.focus(), 30);
 }
@@ -637,9 +769,11 @@ function finishMission() {
   const ms = V.ms, n = NODE[ms.id];
   const stars = ms.mist === 0 ? 3 : ms.mist <= 2 ? 2 : 1, prev = S.story[n.id];
   const bonus = prev ? 20 : 40 + stars * 15;
+  const actWas = actDone(n.act);
   S.story[n.id] = {stars:Math.max(stars, prev ? prev.stars : 0), t:Date.now()};
   ms.res = {stars, mist:ms.mist, xp:ms.xp + bonus}; ms.phase = 'debrief';
   addXP(bonus); bump('story', 1); SFX.win(); checkBadges(); save();
+  if (!actWas && actDone(n.act)) setTimeout(() => celebrate('Act ' + n.act + ' cleared'), 500);
 }
 
 /* ============ BASE (story home) ============ */
@@ -650,7 +784,7 @@ function boardHtml() {
       <div class="cells">${os.map(o => { const m = objM(o.id).m; return `<button class="cell ${S.read[o.id] ? 'rd' : ''}" data-act="obj" data-id="${o.id}" title="${esc(o.id + ' ' + o.t + ': ' + Math.round(m * 100) + '%')}" aria-label="${esc(o.id + ' ' + o.t + ', ' + Math.round(m * 100) + ' percent mastered')}"><i style="height:${Math.max(4, Math.round(m * 100))}%;background:${DOMC[d.id]};opacity:${.3 + m * .6}"></i><b>${o.id}</b></button>`; }).join('')}</div></div>`;
   }).join('')}</div>`;
 }
-const ICO = {check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>', play:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>', lock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>', bolt:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>', chev:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>', flame:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c1 4-3 5-3 9a3 3 0 0 0 6 0c0-1-.5-2-1-3 3 1 5 4 5 7a7 7 0 0 1-14 0c0-6 7-8 7-13z"/></svg>', flask:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7.5 15h9"/></svg>', cards:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="3" width="14" height="16" rx="2"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/></svg>'};
+const ICO = {spk:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>', mute:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>', check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>', play:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>', lock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>', bolt:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>', chev:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>', flame:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c1 4-3 5-3 9a3 3 0 0 0 6 0c0-1-.5-2-1-3 3 1 5 4 5 7a7 7 0 0 1-14 0c0-6 7-8 7-13z"/></svg>', flask:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7.5 15h9"/></svg>', cards:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="3" width="14" height="16" rx="2"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/></svg>'};
 
 const mNum = n => ORDER.filter(x => x.kind === 'm' && x.idx <= n.idx).length;
 function pathNode(n) {
@@ -701,11 +835,11 @@ VIEWS.today = () => {
    <p class="muted" style="margin:4px 0 12px;font-size:14px">${esc(EX.code)} · aim for 80% before exam day. It grows as you master cards, get questions right and read notes.</p>
    <div class="dbars">${D.DOMS.map(d => `<div><div class="row" style="justify-content:space-between;font-size:14px"><span>${d.n}.0 ${esc(d.t)}</span><span class="muted">${Math.round(domM(d.id) * 100)}%</span></div>${bar(domM(d.id), DOMC[d.id])}</div>`).join('')}</div></div>
   <div class="pan sec hl"><div class="lbl" style="color:var(--acc)">Up next</div><h3 style="margin-top:4px">${upT}</h3><p class="muted" style="margin:4px 0 0;font-size:15px">${upS}</p>
-   <div style="margin-top:12px">${bar(goal / S.set.goal)}</div><p class="muted" style="font-size:13px;margin:6px 0 0">${goal} / ${S.set.goal} XP today</p>
+   <div style="margin-top:12px">${bar(goal / S.set.goal)}</div><p class="muted" style="font-size:13px;margin:6px 0 0"><span data-count="${goal}" data-ck="dayxp">${goal}</span> / ${S.set.goal} XP today</p>
    <button class="btn wide" style="margin-top:12px" data-act="${upA}" ${upId ? `data-id="${upId}"` : ''} ${upA === 'exam' ? 'data-m="quick"' : ''}>${upB}</button>
    ${!q.ids.length ? `<div class="row" style="margin-top:8px"><button class="btn alt sm" data-act="more">Learn 10 more new cards</button></div>` : ''}</div>
   ${lab ? `<div class="pan sec trow"><span class="ti">${ICO.flask}</span><div style="flex:1"><div class="lbl">Hands-on lab of the day</div><b>${esc(lab.title)}</b>${S.best['lab_' + lab.id] ? `<div class="muted" style="font-size:13px">Best ${S.best['lab_' + lab.id]}%</div>` : ''}</div><button class="btn sm" data-act="todaylab" data-id="${esc(lab.id)}">Start</button></div>` : ''}
-  <div class="pan sec"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div class="row" style="gap:8px;flex-wrap:nowrap"><span class="ti fl">${ICO.flame}</span><b>${sn}-day streak</b></div><span class="muted" style="font-size:13px;text-align:right">${cl} shift cover${cl === 1 ? '' : 's'} left this week</span></div>
+  <div class="pan sec"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div class="row" style="gap:8px;flex-wrap:nowrap"><span class="ti fl ${sn ? 'lit' : ''}" style="--fs:${(1 + Math.min(sn, 30) / 30 * .6).toFixed(2)}">${ICO.flame}</span><b><span data-count="${sn}" data-ck="streak">${sn}</span>-day streak</b></div><span class="muted" style="font-size:13px;text-align:right">${cl} shift cover${cl === 1 ? '' : 's'} left this week</span></div>
    <div class="wk">${days}</div><p class="muted" style="font-size:13px;margin:6px 0 0">Hit your daily XP goal to keep it going. A shift cover saves your streak if you miss a day.</p></div>
   <h2>Practice your weak spots</h2>
   <div class="list">${ws.map(w => `<div class="lrow"><span class="lt"><b>${w.o.id} ${esc(w.o.t)}</b><small>${Math.round(w.m * 100)}% mastered</small><span class="mini">${bar(w.m, DOMC[w.o.dom])}</span></span><button class="btn alt sm" data-act="drillobj" data-id="${w.o.id}" ${(QBYO[w.o.id] || []).length ? '' : 'disabled'}>Drill</button></div>`).join('')}</div>
@@ -953,7 +1087,7 @@ function bossEnd() {
   const st = V.b, b = BOSS(st.id), win = st.hp <= 0, n = NODE[b.id];
   if (!st.over) { st.over = 1;
     if (win) { const first = !S.bosses[b.id]; S.bosses[b.id] = (S.bosses[b.id] || 0) + 1; addXP(first ? 160 : 90); bump('boss', 1); SFX.win(); buzz([40, 30, 60]);
-      if (st.story && n) { const stars = st.hearts >= 3 ? 3 : st.hearts === 2 ? 2 : 1; const prev = S.story[n.id]; S.story[n.id] = {stars:Math.max(stars, prev ? prev.stars : 0), t:Date.now()}; bump('story', 1); st.stars = stars; } }
+      if (st.story && n) { const actWas = actDone(n.act); setTimeout(() => { if (!actWas && actDone(n.act)) celebrate('Act ' + n.act + ' cleared'); else confetti(40); }, 400); const stars = st.hearts >= 3 ? 3 : st.hearts === 2 ? 2 : 1; const prev = S.story[n.id]; S.story[n.id] = {stars:Math.max(stars, prev ? prev.stars : 0), t:Date.now()}; bump('story', 1); st.stars = stars; } }
     else addXP(20);
     checkBadges(); save(); }
   return `<div class="pan" style="text-align:center">${sprite(win ? 'up' : b.boss)}<h1 class="ttl" style="color:${win ? 'var(--good)' : 'var(--bad)'}">${win ? esc(b.name) + ' defeated' : 'You were knocked out'}</h1>
@@ -1148,26 +1282,63 @@ VIEWS['play:result'] = () => {
 /* ============ ME ============ */
 VIEWS.me = () => {
   const l = lvl(S.xp), acc = qAcc(), ms = missedIds();
-  return `<div class="pan"><div class="row" style="flex-wrap:nowrap">${portrait('Eli')}<div><h1 class="ttl" style="color:var(--acc)">LV ${l.L} ${esc(rank(l.L))}</h1><p class="muted" style="margin:4px 0 8px">${l.into} / ${l.need} XP to level ${l.L + 1}. Next rank: ${esc((RANKS.find(r => r[0] > l.L) || ['', 'max'])[1])}</p>${bar(l.into / l.need)}</div></div></div>
+  return `<div class="pan"><div class="row" style="flex-wrap:nowrap">${portrait('Eli')}<div><h1 class="ttl" style="color:var(--acc)">LV ${l.L} ${esc(rank(l.L))}</h1><p class="muted" style="margin:4px 0 8px"><span data-count="${l.into}" data-ck="meinto">${l.into}</span> / ${l.need} XP to level ${l.L + 1}. Next rank: ${esc((RANKS.find(r => r[0] > l.L) || ['', 'max'])[1])}</p>${bar(l.into / l.need)}</div></div></div>
   <div class="row sec" style="gap:20px"><div><div class="big">${storyCount()}/${ORDER.length}</div><span class="muted">story</span></div><div><div class="big">${S.stats.reviews}</div><span class="muted">reviews</span></div><div><div class="big">${masteredCount()}</div><span class="muted">mastered</span></div><div><div class="big">${acc == null ? '\u2013' : acc + '%'}</div><span class="muted">question accuracy</span></div><div><div class="big">${streakNow()}</div><span class="muted">day streak</span></div></div>
   <h2>Readiness by domain</h2><div class="pan">${D.DOMS.map(d => { const a = qAcc(q => q.d === d.id); return `<div style="margin:8px 0"><div class="row" style="justify-content:space-between"><span>${esc(d.t)} (${d.w}%)</span><span class="muted">${Math.round(domM(d.id) * 100)}% mastered${a == null ? '' : ', ' + a + '% right'}</span></div>${bar(domM(d.id), DOMC[d.id])}</div>`; }).join('')}</div>
   <h2>Badges</h2><div class="row" style="gap:10px">${BADGES.map(b => badgeSvg(b, !!S.badges[b[0]])).join('')}</div>
   <h2>Questions to review</h2>${ms.length ? `<div class="row"><button class="btn sm" data-act="missed">Retry all ${ms.length}</button></div>` : ''}
   <div style="display:grid;gap:8px;margin-top:10px">${ms.slice(0, 30).map(id => { const q = Q[id]; return `<div class="pan" style="padding:10px 12px"><div><b>${esc(q.q)}</b></div><div style="margin-top:4px"><span style="color:var(--good);font-weight:700">Answer:</span> ${esc(q.o[q.a])}</div><div class="muted" style="font-size:15px">${esc(q.e)}</div><div class="row" style="margin-top:6px"><button class="btn alt sm" data-act="q2card" data-id="${esc(id)}">Save as card</button>${objTag(q.ob)}</div></div>`; }).join('') || '<div class="empty">Nothing yet. Questions you get wrong in missions, drills, bosses and exams collect here.</div>'}</div>
   ${S.exams.length ? `<h2>Mock exam history</h2><div style="display:grid;gap:6px">${S.exams.slice(0, 8).map(e => `<div class="pan" style="padding:10px 12px"><div class="row" style="justify-content:space-between"><b style="color:${e.scaled >= EX.pass_ ? 'var(--good)' : 'var(--bad)'}">${e.scaled}</b><span class="muted">${esc(e.date)}, ${e.mode === 'full' ? 'full' : 'quick'}, ${e.correct}/${e.total}</span></div></div>`).join('')}</div>` : ''}
-  <h2>Settings</h2><div class="pan">
-   <label class="lb" for="exd">Exam date</label><input class="inp" type="date" id="exd" data-in="exd" value="${esc(S.set.exam)}">
-   <label class="lb">Daily XP goal</label><div class="seg">${[100, 200, 300, 500].map(n => `<button data-act="set" data-k="goal" data-v="${n}" aria-pressed="${S.set.goal === n}">${n}</button>`).join('')}</div>
-   <label class="lb">New cards per day</label><div class="seg">${[10, 20, 30, 50].map(n => `<button data-act="set" data-k="newPerDay" data-v="${n}" aria-pressed="${S.set.newPerDay === n}">${n}</button>`).join('')}</div>
-   <label class="lb">Sound effects</label><div class="seg"><button data-act="set" data-k="sound" data-v="1" aria-pressed="${!!S.set.sound}">On</button><button data-act="set" data-k="sound" data-v="0" aria-pressed="${!S.set.sound}">Off</button></div>
-   <p class="muted" style="font-size:14px;margin-top:14px">${SYNC === 'cloud' ? 'Progress is saved to your Claude account and syncs between your devices.' : 'Progress is saved in this browser. It syncs between devices when you open the app signed in to Claude.'}</p>
-   <div class="row" style="margin-top:8px"><button class="btn alt sm" data-act="backup">Copy backup code</button><button class="btn alt sm" data-act="restore">Restore from code</button><button class="btn alt sm" data-act="reset">Reset progress</button></div>
-   <div style="margin-top:12px"><claude-share></claude-share></div></div>
+  <div class="row sec"><button class="btn alt" data-act="tab" data-t="settings">Settings and resets</button></div>
   <p class="muted" style="font-size:13px;margin-top:20px">${esc(P.meta.title)}. Study content for the ${esc(EX.name)} (${esc(EX.code)}) objectives: ${D.CARDS.length} cards, ${D.QS.length} questions, ${D.PBQS.length} labs. Not affiliated with or endorsed by CompTIA.</p>`;
+};
+
+const segA = (k, opts) => `<div class="seg">${opts.map(o => `<button data-act="aud" data-k="${k}" data-v="${o[0]}" aria-pressed="${String(AUP[k]) === String(o[0])}">${esc(o[1])}</button>`).join('')}</div>`;
+const segS = (k, opts) => `<div class="seg">${opts.map(o => `<button data-act="set" data-k="${k}" data-v="${o[0]}" aria-pressed="${+S.set[k] === +o[0]}">${esc(o[1])}</button>`).join('')}</div>`;
+VIEWS.settings = () => {
+  const cl = CAMP ? CAMP.label + ' (' + CAMP.code + ')' : EX.code;
+  return `<h1 class="ttl">Settings</h1>
+  <h2>Sound</h2><div class="pan">
+   <label class="lb">Sound</label>${segA('mute', [[0, 'On'], [1, 'Muted']])}
+   <label class="lb" for="volr">Volume <span class="muted" id="o_vol">${AUP.vol}%</span></label><input type="range" class="rng" id="volr" min="0" max="100" step="5" value="${AUP.vol}" data-in="vol">
+   <label class="lb">Sound effects</label>${segA('sfx', [[1, 'On'], [0, 'Off']])}
+   <p class="muted hintp">A chime when you’re right, a low thunk when you’re wrong, key clicks in the terminal.</p>
+   <label class="lb">Boss fight music</label>${segA('music', [[1, 'On'], [0, 'Off']])}
+   <label class="lb">Background sound</label>${segA('amb', [['off', 'Off'], ['hum', 'Office hum'], ['rain', 'Rain'], ['lofi', 'Lo-fi']])}
+   <p class="muted hintp">Plays quietly while you study. No lyrics, so it won’t compete with what you’re reading.</p>
+   <label class="lb" for="ambr">Background volume <span class="muted" id="o_ambVol">${AUP.ambVol}%</span></label><input type="range" class="rng" id="ambr" min="0" max="100" step="5" value="${AUP.ambVol}" data-in="ambVol">
+   <label class="lb">Phone buzzes</label>${segA('haptic', [[1, 'On'], [0, 'Off']])}
+   <p class="muted hintp">Works on Android. iPhones don’t let web apps buzz.</p></div>
+  <h2>Study</h2><div class="pan">
+   <label class="lb" for="exd">Exam date</label><input class="inp" type="date" id="exd" data-in="exd" value="${esc(S.set.exam)}">
+   <label class="lb">Daily XP goal</label>${segS('goal', [[100, '100'], [200, '200'], [300, '300'], [500, '500']])}
+   <label class="lb">New cards per day</label>${segS('newPerDay', [[10, '10'], [20, '20'], [30, '30'], [50, '50']])}
+   <label class="lb">Card direction</label>${segS('reverse', [[0, 'Term first'], [1, 'Meaning first']])}</div>
+  <h2>Your data</h2><div class="pan">
+   <p class="muted" style="font-size:14px;margin:0">${SYNC === 'cloud' ? 'Progress is saved to your Claude account and syncs between your devices.' : 'Progress is saved in this browser. It syncs between devices when you open the app signed in to Claude.'}</p>
+   <div class="row" style="margin-top:10px"><button class="btn alt sm" data-act="backup">Copy backup code</button><button class="btn alt sm" data-act="restore">Restore from code</button></div>
+   <div style="margin-top:12px"><claude-share></claude-share></div></div>
+  <h2>Reset</h2><p class="muted" style="margin:-4px 0 10px;font-size:14px">Each reset only affects ${esc(cl)} and asks you to confirm first.</p>
+  <div class="list">${Object.keys(RESETS).map(k => `<div class="lrow rsrow"><span class="lt"><b>${esc(RESETS[k].t)}</b><small>${esc(RESETS[k].d)}</small></span><button class="btn alt sm ${k === 'all' ? 'dz' : ''}" data-act="rsask" data-k="${k}">Reset</button></div>`).join('')}</div>
+  <p class="muted" style="font-size:13px;margin-top:20px">${esc(P.meta.title)}. Not affiliated with or endorsed by CompTIA.</p>`;
 };
 
 /* ============ sheets: AI, confirm, backup ============ */
 let CUR_AI = null;
+
+const RESETS = {
+  cards:{t:'Reset flashcards', d:'Clears your card history, so every card starts as new again. Cards you made yourself stay.', btn:'Reset flashcards'},
+  tests:{t:'Reset test results', d:'Clears mock exam scores, question history, missed questions and accuracy.', btn:'Reset test results'},
+  story:{t:'Reset story', d:'Clears missions, stars and bosses beaten so you can play the story from the start. XP and level stay.', btn:'Reset story'},
+  all:{t:'Reset whole game', d:'Clears everything in this campaign: XP, level, story, cards, test results, badges and streak. Your own cards and settings stay.', btn:'Reset everything'}};
+function doReset(k) {
+  const now = Date.now(); S.rst = Object.assign({}, S.rst, {[k]:now});
+  if (k === 'cards') { S.srs = {}; S.stats.reviews = 0; S.stats.comboBest = 0; S.day.newDone = 0; S.day.cards = 0; }
+  if (k === 'tests') { S.qs = {}; S.exams = []; S.exam = null; S.day.qc = 0; }
+  if (k === 'story') { S.story = {}; S.bosses = {}; }
+  if (k === 'all') { const keep = {custom:S.custom, cq:S.cq, set:S.set, rst:S.rst}; S = Object.assign(DEF(), keep); }
+  index(); save(); clearTimeout(syncT); pushSync();
+}
 function sheet(html) { closeSheet(); const v = document.createElement('div'); v.className = 'veil'; v.id = 'veil'; v.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}</div>`; v.addEventListener('click', e => { if (e.target === v) closeSheet(); }); document.body.appendChild(v); return v; }
 function closeSheet() { const v = $('#veil'); if (v) v.remove(); if (CUR_AI) { try { CUR_AI.abort(); } catch (e) {} CUR_AI = null; } }
 const tutor = () => `You are a friendly, precise ${EX.name} (${EX.code}) exam tutor. Write plain text only: no markdown headings, no asterisks, no bold. Use short paragraphs and simple dashes for lists. Be accurate; if the study material shown has an error, say so politely.`;
@@ -1278,6 +1449,13 @@ const ACT = {
   backup:async () => { const code = JSON.stringify(S); try { await navigator.clipboard.writeText(code); toast('Backup copied. Paste it somewhere safe.'); } catch (e) { sheet(`<h3 style="color:var(--acc)">Backup code</h3><p class="sub">Copy all of this text and keep it somewhere safe.</p><textarea class="inp sec" style="min-height:160px" readonly>${esc(code)}</textarea><button class="btn alt sm sec" data-act="close">Close</button>`); } },
   restore:() => sheet(`<h3 style="color:var(--acc)">Restore from code</h3><p class="sub">Paste a backup code. It merges with your current progress.</p><textarea class="inp sec" id="rcode" style="min-height:140px"></textarea><div class="row sec"><button class="btn" data-act="restorego">Restore</button><button class="btn alt" data-act="close">Cancel</button></div>`),
   restorego:() => { try { const o = fix(JSON.parse($('#rcode').value)); S = mergeState(S, o); S.upd = Date.now(); index(); save(); closeSheet(); render(); toast('Progress restored'); } catch (e) { toast('That code didn\u2019t work. Check you copied all of it.'); } },
+  rsask:d => { const r = RESETS[d.k], cl = CAMP ? CAMP.label + ' (' + CAMP.code + ')' : EX.code;
+    sheet(`<h3 style="color:var(--bad)">${esc(r.t)}?</h3><p class="sub">${esc(r.d)} This only affects ${esc(cl)}. It can\u2019t be undone.</p>
+      ${d.k === 'all' ? `<label class="lb" for="rsconf">Type RESET to confirm</label><input class="inp" id="rsconf" autocomplete="off" autocapitalize="characters" spellcheck="false" data-in="rsconf">` : ''}
+      <div class="row sec"><button class="btn danger" data-act="rsgo" data-k="${d.k}" ${d.k === 'all' ? 'disabled id="rsbtn"' : ''}>${esc(r.btn)}</button><button class="btn alt" data-act="close">Cancel</button></div>`); },
+  rsgo:d => { if (d.k === 'all' && ($('#rsconf') || {}).value.trim().toUpperCase() !== 'RESET') return; doReset(d.k); closeSheet(); render(); toast({cards:'Flashcards reset', tests:'Test results reset', story:'Story reset', all:'Game reset'}[d.k]); },
+  aud:d => { const v = d.v; setAud(d.k, /^\d+$/.test(v) ? +v : v); render(); },
+  mute:() => { setAud('mute', AUP.mute ? 0 : 1); toast(AUP.mute ? 'Sound off' : 'Sound on'); render(); },
   reset:() => sheet(`<h3 style="color:var(--bad)">Reset all progress?</h3><p class="sub">This clears XP, story progress, card history, badges and exam scores everywhere, including synced devices. Your own cards stay.</p><div class="row sec"><button class="btn" style="background:var(--bad);color:#fff;box-shadow:none" data-act="resetgo">Reset everything</button><button class="btn alt" data-act="close">Cancel</button></div>`),
   resetgo:() => { const keep = {custom:S.custom, cq:S.cq, set:S.set}; S = Object.assign(DEF(), keep); save(); closeSheet(); render(); toast('Progress reset'); },
 };
@@ -1289,9 +1467,12 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   const k = e.target.dataset && e.target.dataset.in;
   if (e.target.id === 'cmdin' && V.ms && V.ms.st) V.ms.st.val = e.target.value;
+  if (e.target.closest && e.target.closest('.term')) SFX.key();
+  if (k === 'vol' || k === 'ambVol') { setAud(k, +e.target.value); const o = $('#o_' + k); if (o) o.textContent = e.target.value + '%'; return; }
   if (!k) return;
   if (k === 'look') { V.q = e.target.value; $('#lookres').innerHTML = lookRes(); }
   if (k === 'lfill') V.L.vals[+e.target.dataset.i] = e.target.value;
+  if (k === 'rsconf') { const b = $('#rsbtn'); if (b) b.disabled = e.target.value.trim().toUpperCase() !== 'RESET'; }
   if (k === 'exd') { if (parseDay(e.target.value) != null) { S.set.exam = e.target.value; save(); hud(); } }
 });
 document.addEventListener('change', e => {
