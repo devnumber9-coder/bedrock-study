@@ -366,7 +366,7 @@ const heart = on => `<svg viewBox="0 0 24 24" fill="${on ? 'var(--bad)' : 'none'
 const BOSS = id => P.story.bosses.find(b => b.id === id);
 
 /* ============ routing ============ */
-const TABS = ['today', 'base', 'cards', 'learn', 'play', 'me', 'settings'];
+const TABS = ['today', 'base', 'cards', 'learn', 'play', 'me', 'settings', 'about'];
 let V = {tab:'today', sub:null}, TIMER = null;
 const stopTimers = () => { clearInterval(TIMER); TIMER = null; stopRapid(); };
 const busy = () => ['session', 'blitz', 'match', 'boss', 'drill', 'exam', 'mission'].includes(V.sub);
@@ -861,7 +861,7 @@ VIEWS.today = () => {
    <div class="wk">${days}</div><p class="muted" style="font-size:13px;margin:6px 0 0">Hit your daily XP goal to keep it going. A shift cover saves your streak if you miss a day.</p></div>
   <h2>Practice your weak spots</h2>
   <div class="list">${ws.map(w => `<div class="lrow"><span class="lt"><b>${w.o.id} ${esc(w.o.t)}</b><small>${Math.round(w.m * 100)}% mastered</small><span class="mini">${bar(w.m, DOMC[w.o.dom])}</span></span><button class="btn alt sm" data-act="drillobj" data-id="${w.o.id}" ${(QBYO[w.o.id] || []).length ? '' : 'disabled'}>Drill</button></div>`).join('')}</div>
-  <div class="row sec"><button class="btn alt sm" data-act="tab" data-t="learn">Exam map and notes</button><button class="btn alt sm" data-act="tab" data-t="play">More practice</button></div>`;
+  <div class="row sec"><button class="btn alt sm" data-act="tab" data-t="learn">Exam map and notes</button><button class="btn alt sm" data-act="tab" data-t="play">More practice</button></div>${legalFoot()}`;
 };
 
 /* ============ CARDS ============ */
@@ -1308,7 +1308,7 @@ VIEWS.me = () => {
   <div style="display:grid;gap:8px;margin-top:10px">${ms.slice(0, 30).map(id => { const q = Q[id]; return `<div class="pan" style="padding:10px 12px"><div><b>${esc(q.q)}</b></div><div style="margin-top:4px"><span style="color:var(--good);font-weight:700">Answer:</span> ${esc(q.o[q.a])}</div><div class="muted" style="font-size:15px">${esc(q.e)}</div><div class="row" style="margin-top:6px"><button class="btn alt sm" data-act="q2card" data-id="${esc(id)}">Save as card</button>${objTag(q.ob)}</div></div>`; }).join('') || '<div class="empty">Nothing yet. Questions you get wrong in missions, drills, bosses and exams collect here.</div>'}</div>
   ${S.exams.length ? `<h2>Mock exam history</h2><div style="display:grid;gap:6px">${S.exams.slice(0, 8).map(e => `<div class="pan" style="padding:10px 12px"><div class="row" style="justify-content:space-between"><b style="color:${e.scaled >= EX.pass_ ? 'var(--good)' : 'var(--bad)'}">${e.scaled}</b><span class="muted">${esc(e.date)}, ${e.mode === 'full' ? 'full' : 'quick'}, ${e.correct}/${e.total}</span></div></div>`).join('')}</div>` : ''}
   <div class="row sec"><button class="btn alt" data-act="tab" data-t="settings">Settings and resets</button></div>
-  <p class="muted" style="font-size:13px;margin-top:20px">${esc(P.meta.title)}. Study content for the ${esc(EX.name)} (${esc(EX.code)}) objectives: ${D.CARDS.length} cards, ${D.QS.length} questions, ${D.PBQS.length} labs. Not affiliated with or endorsed by CompTIA.</p>`;
+  <p class="muted" style="font-size:13px;margin-top:20px">${esc(P.meta.title)}. Study content for the ${esc(EX.name)} (${esc(EX.code)}) objectives: ${D.CARDS.length} cards, ${D.QS.length} questions, ${D.PBQS.length} labs.</p>${legalFoot()}`;
 };
 
 const segA = (k, opts) => `<div class="seg">${opts.map(o => `<button data-act="aud" data-k="${k}" data-v="${o[0]}" aria-pressed="${String(AUP[k]) === String(o[0])}">${esc(o[1])}</button>`).join('')}</div>`;
@@ -1338,8 +1338,43 @@ VIEWS.settings = () => {
    <div style="margin-top:12px"><claude-share></claude-share></div></div>
   <h2>Reset</h2><p class="muted" style="margin:-4px 0 10px;font-size:14px">Each reset only affects ${esc(cl)} and asks you to confirm first.</p>
   <div class="list">${Object.keys(RESETS).map(k => `<div class="lrow rsrow"><span class="lt"><b>${esc(RESETS[k].t)}</b><small>${esc(RESETS[k].d)}</small></span><button class="btn alt sm ${k === 'all' ? 'dz' : ''}" data-act="rsask" data-k="${k}">Reset</button></div>`).join('')}</div>
-  <p class="muted" style="font-size:13px;margin-top:20px">${esc(P.meta.title)}. Not affiliated with or endorsed by CompTIA.</p>`;
+  <div class="row sec"><button class="btn alt" data-act="tab" data-t="about">About and privacy policy</button></div>
+  ${legalFoot()}`;
 };
+
+/* ============ about + privacy ============
+   The privacy policy below is also published as privacy.html (the address for a store listing).
+   Keep the two in sync: change one, change the other, and update the effective date. */
+const NOT_CC = 'Bedrock is an independent study game. It isn’t affiliated with, endorsed by or sponsored by CompTIA. CompTIA and A+ are trademarks of CompTIA, Inc.';
+const legalFoot = () => `<p class="muted" style="font-size:13px;margin-top:20px">${esc(NOT_CC)} <button class="lk" data-act="tab" data-t="about">About and privacy</button></p>`;
+const PRIVACY = {date:'December 15, 2026', secs:[
+  ['The short version', ['Bedrock doesn’t collect, sell or share personal information. There are no accounts, ads, analytics or tracking. Your progress stays on your device.']],
+  ['What Bedrock saves on your device', [
+    'Your study progress: XP and level, flashcard review schedule, practice and mock exam results, story progress, badges, and any cards or questions you write yourself.',
+    'Your settings, such as exam date, daily goal, sound and which campaign you last played.',
+    'This is kept in your browser’s local storage on your device, separately for Core 1 and Core 2. It isn’t sent to the developer or anyone else.',
+    'To work offline, Bedrock also keeps a copy of its own app files on your device.']],
+  ['What Bedrock doesn’t do', [
+    'No sign-in, accounts or cookies.',
+    'No analytics, advertising or tracking of any kind.',
+    'No access to your location, contacts, camera, microphone or files.',
+    'The app only loads its own files from the site it comes from. Its security settings block connections to any other server.']],
+  ['Backup codes', ['Copy backup code puts your progress on your clipboard as text, so you can move it to another device. It only goes where you paste it.']],
+  ['Hosting', ['The web version is hosted on GitHub Pages. When your device downloads the app’s files, GitHub, like any web host, may record technical details such as your IP address. GitHub’s privacy statement covers that.']],
+  ['Using Bedrock inside Claude', ['If you open Bedrock as an artifact in Claude (claude.ai), it can sync your progress to your Claude account, and the AI tutor sends the card, question or objective you ask about (and the answer you picked) to Claude to write an explanation. That data is handled under Anthropic’s privacy policy at https://www.anthropic.com/legal/privacy. Other versions of Bedrock don’t do this.']],
+  ['Deleting your data', ['Settings > Reset clears progress for one campaign. Clearing this site’s data in your browser, or uninstalling the app, removes everything Bedrock saved.']],
+  ['Children', ['Bedrock doesn’t collect personal information from anyone, including children.']],
+  ['Changes', ['If this policy changes, the new version will be posted here with a new effective date.']],
+  ['Contact', ['Questions about this policy: open an issue at https://github.com/devnumber9-coder/bedrock-study/issues']]]};
+const linkify = s => esc(s).replace(/https:\/\/[\w.\/-]+[\w\/]/g, u => `<a href="${u}" target="_blank" rel="noopener" style="color:var(--info);word-break:break-all">${u}</a>`);
+VIEWS.about = () => `${backBtn('Settings', 'tab', 'data-t="settings"')}<h1 class="ttl">About Bedrock</h1>
+  <p class="sub">${esc(P.meta.title)} is a story-driven study game for the A+ Core 1 (220-1201) and Core 2 (220-1202) exams. You learn by working tickets, typing real commands and beating boss fights, with flashcards, notes, drills, labs and mock exams alongside.</p>
+  <div class="pan sec"><h3 style="color:var(--acc)">Not affiliated with CompTIA</h3><p style="margin:6px 0 0">${esc(NOT_CC)}</p>
+   <p class="muted" style="margin:8px 0 0;font-size:15px">The questions are written for this app. They aren’t real exam questions, and mock exam scores are only an estimate of how you might do.</p></div>
+  <div class="pan sec"><h3 style="color:var(--acc)">Credits</h3><p class="muted" style="margin:6px 0 0;font-size:15px">Fonts: IBM Plex Sans, IBM Plex Mono and VT323, used under the SIL Open Font License. Sounds and music are generated in the app.</p></div>
+  <h2 id="privacy">Privacy policy</h2><p class="muted" style="margin:-4px 0 10px;font-size:14px">Effective ${esc(PRIVACY.date)}. Also available as a <a href="privacy.html" target="_blank" rel="noopener" style="color:var(--info)">web page</a>.</p>
+  <div class="pan">${PRIVACY.secs.map((s, i) => `<h3 style="color:var(--acc);${i ? 'margin-top:16px' : ''}">${esc(s[0])}</h3>${s[1].length > 1 ? `<ul style="margin:6px 0 0;padding-left:20px">${s[1].map(t => `<li style="margin:4px 0">${linkify(t)}</li>`).join('')}</ul>` : `<p style="margin:6px 0 0">${linkify(s[1][0])}</p>`}`).join('')}</div>`;
+
 
 /* ============ sheets: AI, confirm, backup ============ */
 let CUR_AI = null;
