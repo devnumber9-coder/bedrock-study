@@ -87,7 +87,9 @@ const allCards = () => D.CARDS.concat(S.custom);
 const need = L => 80 + 20 * L;
 function lvl(xp) { let L = 1, acc = 0; while (xp >= acc + need(L)) { acc += need(L); L++; } return {L, into: xp - acc, need: need(L)}; }
 const rank = L => RANKS.filter(r => L >= r[0]).pop()[1];
-const streakNow = () => { const t = dayNum(), l = parseDay(S.streak.last); return l != null && t - l <= 1 ? S.streak.n : 0; };
+const weekIdx = d => Math.floor((d + 3) / 7);
+const coversLeft = () => Math.max(0, 2 - (S.streak.cw === weekIdx(dayNum()) ? (S.streak.cu || 0) : 0));
+const streakNow = () => { const t = dayNum(), l = parseDay(S.streak.last); if (l == null) return 0; const g = t - l; return g <= 1 || g - 1 <= coversLeft() ? S.streak.n : 0; };
 const daysLeft = () => { const e = parseDay(S.set.exam); return e == null ? null : e - dayNum(); };
 const mult = c => c >= 20 ? 3 : c >= 10 ? 2 : c >= 5 ? 1.5 : 1;
 
@@ -109,7 +111,11 @@ function addXP(n, x, y) {
   if (x != null) popXP(n, x, y);
   if (S.day.xp >= S.set.goal && !S.day.goalHit) {
     S.day.goalHit = 1; const t = dayNum(), l = parseDay(S.streak.last);
-    if (l !== t) { S.streak.n = (l === t - 1) ? S.streak.n + 1 : 1; S.streak.last = dayStr(t); }
+    if (l !== t) { const g = l == null ? 99 : t - l, cl = coversLeft();
+      if (g === 1) S.streak.n++;
+      else if (g > 1 && g - 1 <= cl) { const w = weekIdx(t); if (S.streak.cw !== w) { S.streak.cw = w; S.streak.cu = 0; } S.streak.cu = (S.streak.cu || 0) + g - 1; S.streak.n++; toast('Shift cover used: streak saved'); }
+      else S.streak.n = 1;
+      S.streak.last = dayStr(t); }
     toast('Daily goal reached. Streak: ' + S.streak.n);
   }
   const after = lvl(S.xp).L; if (after > before) levelUp(after);
@@ -207,13 +213,13 @@ function sprite(key, cls = 'sprite') {
   let r = ''; sp.rows.forEach((row, y) => [...row].forEach((ch, x) => { const c = sp.pal[ch]; if (c) r += `<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${c}"/>`; }));
   return `<svg class="${cls}" viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true">${r}</svg>`;
 }
-const portrait = who => { const c = P.cast[who] || {}; return `<div class="pt" style="border-color:${c.color || 'var(--line)'}">${sprite(c.sprite, 'pt-s')}</div>`; };
+const portrait = who => { const c = P.cast[who] || {}; return `<div class="pt av" style="--c:${c.color || 'var(--acc)'}" aria-hidden="true">${esc((c.name || who || '?').trim()[0])}</div>`; };
 const heart = on => `<svg viewBox="0 0 24 24" fill="${on ? 'var(--bad)' : 'none'}" stroke="var(--bad)" stroke-width="2"><path d="M12 21s-8-5-8-11a4.5 4.5 0 0 1 8-3 4.5 4.5 0 0 1 8 3c0 6-8 11-8 11z"/></svg>`;
 const BOSS = id => P.story.bosses.find(b => b.id === id);
 
 /* ============ routing ============ */
-const TABS = ['base', 'cards', 'learn', 'play', 'me'];
-let V = {tab:'base', sub:null}, TIMER = null;
+const TABS = ['today', 'base', 'cards', 'learn', 'play', 'me'];
+let V = {tab:'today', sub:null}, TIMER = null;
 const stopTimers = () => { clearInterval(TIMER); TIMER = null; stopRapid(); };
 const busy = () => ['session', 'blitz', 'match', 'boss', 'drill', 'exam', 'mission'].includes(V.sub);
 function setHash(t) { if (location.hash !== '#' + t) location.hash = t; }
@@ -222,17 +228,17 @@ function go(sub, extra) { stopTimers(); V = Object.assign({tab:V.tab}, extra || 
 window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (TABS.includes(t) && t !== V.tab) { stopTimers(); V = {tab:t, sub:null}; render(); } });
 function hud() {
   if (!P) return;
-  const l = lvl(S.xp);
-  $('#hLv').textContent = 'LV ' + l.L; $('#hXp').style.width = pct(l.into, l.need) + '%';
-  $('#hRank').textContent = rank(l.L) + ' \u2014 ' + S.xp + ' XP';
-  const dl = daysLeft(); $('#hDays').textContent = dl == null ? '\u2013' : Math.max(0, dl);
-  $('#hStreak').textContent = streakNow();
+  const set = (q, v) => { const e = $(q); if (e) e.textContent = v; };
+  set('#hBrand', P.meta.brand || 'BEDROCK');
+  const cb = $('#hCamp'); if (cb) { cb.hidden = !(CAMPS && CAMPS.list.length > 1); set('#hCampL', CAMP ? CAMP.label : ''); }
+  const g = $('#hMe'); if (g) g.setAttribute('aria-current', V.tab === 'me' ? 'page' : 'false');
 }
 const VIEWS = {};
 function render() {
   if (!D) return;
   ensureDay(); hud();
   document.querySelectorAll('#tabs [data-tab]').forEach(b => b.setAttribute('aria-current', b.dataset.tab === V.tab ? 'page' : 'false'));
+  document.body.classList.toggle('focus', V.sub === 'mission' && V.ms && V.ms.phase !== 'debrief');
   VIEW.innerHTML = (VIEWS[V.tab + ':' + V.sub] || VIEWS[V.tab])();
   if (V.sub === 'session') bindSwipe();
   const sc = SC(); if (sc && sc.s.t === 'rapid' && sc.st.go && !sc.st.done && !RAPID) startRapid();
@@ -565,6 +571,8 @@ function rapidAns(k) {
 VIEWS['base:mission'] = () => {
   const ms = V.ms, n = NODE[ms.id], a = actOf(n);
   const head = `<div class="row" style="justify-content:space-between">${backBtn('Leave mission', 'storyhome')}<span class="muted" style="font-size:14px">Act ${a.n}: ${esc(a.title)}</span></div>`;
+  const tot = n.steps.length + (ms.checks.length || 3);
+  const shead = (k, lab) => `<div class="sthead"><button class="xb" data-act="storyhome" aria-label="Leave mission">\u2715</button><div style="flex:1">${bar(k / tot)}</div><span class="muted">${lab}</span></div>`;
   if (ms.phase === 'brief') {
     const lines = n.brief.slice(0, ms.li), all = ms.li >= n.brief.length;
     return `${head}<h1 class="ttl">${esc(n.kind === 'b' ? n.name : n.title)}</h1>
@@ -575,15 +583,15 @@ VIEWS['base:mission'] = () => {
   }
   if (ms.phase === 'step') {
     const s = n.steps[ms.i], st = ms.st;
-    return `${head}<div class="row" style="justify-content:space-between"><b>${esc(n.title)}</b><span class="muted">Step ${ms.i + 1} of ${n.steps.length}</span></div>${bar(ms.i / (n.steps.length + 3))}
-     <div class="pan sec">${stepHead(n, s)}${stepBody(s, st)}
+    return `${shead(ms.i, (ms.i + 1) + ' of ' + n.steps.length)}<div class="eyebrow">${esc(n.title)}</div>
+     <div class="pan stp">${stepHead(n, s)}${stepBody(s, st)}
      ${st.done ? `${stepExp(s, st)}
        <div class="row" style="margin-top:12px"><button class="btn" data-act="snext" data-autofocus>Continue</button>${AI ? `<button class="btn alt sm" data-act="ai" data-k="step" data-id="${esc(ms.id + '|' + ms.i)}">Explain more</button>` : ''}</div>` : ''}</div>`;
   }
   if (ms.phase === 'check') {
     const q = Q[ms.checks[ms.ci]], cst = ms.cst;
-    return `${head}<div class="row" style="justify-content:space-between"><b>Field check</b><span class="muted">${ms.ci + 1} of ${ms.checks.length}</span></div>${bar((n.steps.length + ms.ci) / (n.steps.length + 3))}
-     <div class="pan sec">${dlgLine(['Dee', ms.ci === 0 ? 'Quick check before you clock out. Exam-style, no story.' : ms.ci === 1 ? 'Next one.' : 'Last one.'])}${objTag(q.ob)}${qBlock(q, cst.order, cst.pick, {next:`<button class="btn sm" data-act="cnext" data-autofocus>${ms.ci + 1 < ms.checks.length ? 'Next' : 'Finish shift'}</button>`})}</div>`;
+    return `${shead(n.steps.length + ms.ci, 'Check ' + (ms.ci + 1) + ' of ' + ms.checks.length)}<div class="eyebrow">Field check</div>
+     <div class="pan stp">${dlgLine(['Dee', ms.ci === 0 ? 'Quick check before you clock out. Exam-style, no story.' : ms.ci === 1 ? 'Next one.' : 'Last one.'])}${objTag(q.ob)}${qBlock(q, cst.order, cst.pick, {next:`<button class="btn sm" data-act="cnext" data-autofocus>${ms.ci + 1 < ms.checks.length ? 'Next' : 'Finish shift'}</button>`})}</div>`;
   }
   // debrief
   const res = ms.res;
@@ -642,22 +650,66 @@ function boardHtml() {
       <div class="cells">${os.map(o => { const m = objM(o.id).m; return `<button class="cell ${S.read[o.id] ? 'rd' : ''}" data-act="obj" data-id="${o.id}" title="${esc(o.id + ' ' + o.t + ': ' + Math.round(m * 100) + '%')}" aria-label="${esc(o.id + ' ' + o.t + ', ' + Math.round(m * 100) + ' percent mastered')}"><i style="height:${Math.max(4, Math.round(m * 100))}%;background:${DOMC[d.id]};opacity:${.3 + m * .6}"></i><b>${o.id}</b></button>`; }).join('')}</div></div>`;
   }).join('')}</div>`;
 }
+const ICO = {check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>', play:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>', lock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>', bolt:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>', chev:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>', flame:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c1 4-3 5-3 9a3 3 0 0 0 6 0c0-1-.5-2-1-3 3 1 5 4 5 7a7 7 0 0 1-14 0c0-6 7-8 7-13z"/></svg>', flask:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7.5 15h9"/></svg>', cards:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="3" width="14" height="16" rx="2"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/></svg>'};
+
+const mNum = n => ORDER.filter(x => x.kind === 'm' && x.idx <= n.idx).length;
+function pathNode(n) {
+  const done = S.story[n.id], open = nodeOpen(n), cur = curNode() === n, boss = n.kind === 'b';
+  const lab = boss ? 'Boss fight' : 'Mission ' + mNum(n);
+  const name = boss ? n.name : n.title;
+  if (cur) { const first = n.brief[0], c = P.cast[first[0]] || {};
+    return `<li class="pn cur"><span class="pd ${boss ? 'boss' : ''}">${boss ? ICO.bolt : ICO.play}</span><div class="pc"><div class="pl">${lab} · up next</div><h3>${esc(name)}</h3>
+      <p class="pq">${esc(c.name ? c.name.split(' ')[0] + ': ' : '')}“${esc(first[1].length > 110 ? first[1].slice(0, 108) + '…' : first[1])}”</p>
+      ${boss ? '' : `<div class="row" style="gap:6px;margin-top:8px">${n.obj.map(objTag).join('')}</div>`}
+      <button class="btn wide" style="margin-top:12px" data-act="mission" data-id="${n.id}">${boss ? 'Fight ' + esc(n.name) : storyCount() ? 'Start mission' : 'Start your first shift'}</button></div></li>`; }
+  if (done) return `<li class="pn done"><span class="pd">${ICO.check}</span><button class="pr" data-act="mission" data-id="${n.id}"><span><small>${lab}</small><b>${esc(name)}</b></span><em>${boss ? 'Beaten' : starStr(done.stars)}</em></button></li>`;
+  return `<li class="pn lock"><span class="pd ${boss ? 'boss' : ''}">${boss ? ICO.bolt : ICO.lock}</span><button class="pr" data-act="mission" data-id="${n.id}" ${open ? '' : 'disabled'}><span><small>${lab}</small><b>${esc(name)}</b></span></button></li>`;
+}
 VIEWS.base = () => {
-  const q = dailyQ(), dl = daysLeft(), ms = missions();
-  const weakest = D.OBJ.map(o => ({o, m:objM(o.id).m, w:D.DOMS.find(d => d.id === o.dom).w})).sort((a, b) => (a.m - a.w / 400) - (b.m - b.w / 400)).slice(0, 3);
-  return `${campBar()}${storyHero()}
-  <div class="pan sec"><div class="row" style="justify-content:space-between"><h3 style="color:var(--acc)">${dl != null && dl >= 0 ? (dl === 0 ? 'Exam day' : dl + ' days to exam day') : 'Daily run'}</h3><span class="muted" style="font-size:14px">${Math.min(S.day.xp, S.set.goal)} / ${S.set.goal} XP today</span></div>
-    <p class="muted" style="margin:6px 0 10px">${q.due.length} card${q.due.length === 1 ? '' : 's'} due and ${q.nw.length} new today.</p>
-    ${bar(S.day.xp / S.set.goal)}
-    <button class="btn wide sec" data-act="daily" ${q.ids.length ? '' : 'disabled'}>${q.ids.length ? 'Start daily card run (' + q.ids.length + ')' : 'Cards all caught up'}</button>
-    ${q.ids.length ? '' : `<div class="row" style="margin-top:10px"><button class="btn alt sm" data-act="more">Learn 10 more new cards</button></div>`}</div>
-  <div class="pan sec"><h3 style="color:var(--acc)">Today\u2019s missions</h3>
-    ${ms.map(m => { const v = Math.min(S.day[m[0]] || 0, m[1]), done = S.day.mis[m[0] + m[1]]; return `<div style="margin-top:10px"><div class="row" style="justify-content:space-between"><span>${done ? '\u2713 ' : ''}${esc(m[2])}</span><span class="muted">${m[0] === 'blitzBest' ? v : v + '/' + m[1]}</span></div>${bar(v / m[1], done ? 'var(--good)' : '')}</div>`; }).join('')}
-    <p class="muted" style="font-size:14px;margin:10px 0 0">Each one pays 40 XP. New ones every day.</p></div>
-  <div class="pan sec"><div class="row" style="justify-content:space-between"><h3 style="color:var(--acc)">Exam map</h3><span class="muted" style="font-size:14px">Tap a square to study it</span></div>
-    <p class="muted" style="margin:4px 0 12px;font-size:14px">One square per ${esc(EX.code)} objective. It fills as you master its cards, answer its questions and read its notes. A dot means notes read.</p>${boardHtml()}</div>
-  <h2>Weakest spots</h2>
-  <div class="grid2">${weakest.map(w => `<button class="tile" data-act="obj" data-id="${w.o.id}"><h3>${w.o.id} ${esc(w.o.t)}</h3><p>${Math.round(w.m * 100)}% mastered: ${(CBYO[w.o.id] || []).length} cards, ${(QBYO[w.o.id] || []).length} questions</p></button>`).join('')}</div>`;
+  const cur = curNode(), acts = P.story.acts, last = acts[acts.length - 1].n;
+  const an = V.act || (cur ? cur.act : last), a = acts.find(x => x.n === an) || acts[0];
+  const ns = ORDER.filter(n => n.act === a.n), dn = ns.filter(n => S.story[n.id]).length;
+  return `<div class="eyebrow">Act ${a.n} of ${acts.length}${a.dom ? ' · ' + esc(DOMN[a.dom]) : ''}</div><h1 class="ttl">${esc(a.title)}</h1>
+  <p class="sub">${esc(a.lore)}</p>
+  <div class="row" style="margin-top:14px;flex-wrap:nowrap;gap:12px"><div style="flex:1">${bar(dn / ns.length)}</div><span class="muted" style="font-size:14px;white-space:nowrap">${dn} of ${ns.length}</span></div>
+  ${!cur ? `<div class="pan sec hl"><h3>Campaign complete</h3><p class="muted" style="margin:6px 0 0">You finished every mission. Replay any of them for more stars.</p></div>${P.meta.next ? nextPanel(P.meta.next) : ''}` : ''}
+  <ol class="path">${ns.map(pathNode).join('')}</ol>
+  <h2>All acts</h2><div class="list">${acts.map(x => { const xs = ORDER.filter(n => n.act === x.n), xd = xs.filter(n => S.story[n.id]).length, op = nodeOpen(xs[0]), on = x.n === a.n;
+    return `<button class="lrow ${on ? 'on' : ''}" data-act="actsel" data-n="${x.n}" ${op ? '' : 'disabled'}><span class="ln">${x.n}</span><span class="lt"><b>${esc(x.title)}</b><small>${op ? (xd === xs.length ? 'Done' : xd + ' of ' + xs.length + ' done') : 'Locked'}</small></span>${op ? ICO.chev : ICO.lock}</button>`; }).join('')}</div>
+  <div class="row sec"><button class="btn alt sm" data-act="storymap">Full story map</button></div>`;
+};
+
+const readiness = () => { const ds = D.DOMS, tw = ds.reduce((a, d) => a + d.w, 0); return tw ? ds.reduce((a, d) => a + d.w * domM(d.id), 0) / tw : 0; };
+function weakSpots(k) { return D.OBJ.map(o => ({o, m:objM(o.id).m, w:D.DOMS.find(d => d.id === o.dom).w})).sort((a, b) => (a.m - a.w / 400) - (b.m - b.w / 400)).slice(0, k); }
+VIEWS.today = () => {
+  const q = dailyQ(), dl = daysLeft(), cur = curNode(), r = readiness(), t = dayNum();
+  const dt = new Date().toLocaleDateString(undefined, {weekday:'long', month:'long', day:'numeric'});
+  const sn = streakNow(), l = parseDay(S.streak.last), cl = coversLeft();
+  const days = [6, 5, 4, 3, 2, 1, 0].map(k => { const d = t - k; const on = sn && l != null && d <= l && d > l - sn; return `<i class="${on ? 'on' : ''} ${k === 0 ? 'td' : ''}" title="${esc(dayStr(d))}"></i>`; }).join('');
+  const lab = D.PBQS.length ? D.PBQS[t % D.PBQS.length] : null;
+  const nodeName = cur ? (cur.kind === 'b' ? 'Boss: ' + cur.name : 'Mission ' + mNum(cur) + ': ' + cur.title) : '';
+  let upT, upS, upB, upA, upId = '';
+  if (q.ids.length) { upT = `${q.ids.length} card${q.ids.length === 1 ? '' : 's'}${cur ? ', then ' + esc(nodeName) : ''}`; upS = `${q.due.length} due for review and ${q.nw.length} new. Weakest areas first.`; upB = 'Continue'; upA = 'daily'; }
+  else if (cur) { upT = esc(nodeName); upS = 'Cards are done for today. Next up is the story.'; upB = cur.kind === 'b' ? 'Fight the boss' : 'Start mission'; upA = 'mission'; upId = cur.id; }
+  else { upT = 'All caught up'; upS = 'Cards are done and the story is finished. A quick mock exam keeps you sharp.'; upB = 'Quick mock exam'; upA = 'exam'; }
+  const ws = weakSpots(3);
+  const goal = Math.min(S.day.xp, S.set.goal);
+  return `<div class="eyebrow">${esc(dt)}</div>
+  <div class="pan rd"><div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap;gap:12px">
+     <div><div class="lbl">Exam readiness</div><div class="bign">${Math.round(r * 100)}<small>%</small></div></div>
+     <div style="text-align:right">${dl != null && dl >= 0 ? `<div class="lbl">${dl === 0 ? 'Exam' : 'Days left'}</div><div class="bign sm">${dl === 0 ? 'Today' : dl}</div>` : `<button class="lk" data-act="tab" data-t="me">Set your exam date</button>`}</div></div>
+   <p class="muted" style="margin:4px 0 12px;font-size:14px">${esc(EX.code)} · aim for 80% before exam day. It grows as you master cards, get questions right and read notes.</p>
+   <div class="dbars">${D.DOMS.map(d => `<div><div class="row" style="justify-content:space-between;font-size:14px"><span>${d.n}.0 ${esc(d.t)}</span><span class="muted">${Math.round(domM(d.id) * 100)}%</span></div>${bar(domM(d.id), DOMC[d.id])}</div>`).join('')}</div></div>
+  <div class="pan sec hl"><div class="lbl" style="color:var(--acc)">Up next</div><h3 style="margin-top:4px">${upT}</h3><p class="muted" style="margin:4px 0 0;font-size:15px">${upS}</p>
+   <div style="margin-top:12px">${bar(goal / S.set.goal)}</div><p class="muted" style="font-size:13px;margin:6px 0 0">${goal} / ${S.set.goal} XP today</p>
+   <button class="btn wide" style="margin-top:12px" data-act="${upA}" ${upId ? `data-id="${upId}"` : ''} ${upA === 'exam' ? 'data-m="quick"' : ''}>${upB}</button>
+   ${!q.ids.length ? `<div class="row" style="margin-top:8px"><button class="btn alt sm" data-act="more">Learn 10 more new cards</button></div>` : ''}</div>
+  ${lab ? `<div class="pan sec trow"><span class="ti">${ICO.flask}</span><div style="flex:1"><div class="lbl">Hands-on lab of the day</div><b>${esc(lab.title)}</b>${S.best['lab_' + lab.id] ? `<div class="muted" style="font-size:13px">Best ${S.best['lab_' + lab.id]}%</div>` : ''}</div><button class="btn sm" data-act="todaylab" data-id="${esc(lab.id)}">Start</button></div>` : ''}
+  <div class="pan sec"><div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div class="row" style="gap:8px;flex-wrap:nowrap"><span class="ti fl">${ICO.flame}</span><b>${sn}-day streak</b></div><span class="muted" style="font-size:13px;text-align:right">${cl} shift cover${cl === 1 ? '' : 's'} left this week</span></div>
+   <div class="wk">${days}</div><p class="muted" style="font-size:13px;margin:6px 0 0">Hit your daily XP goal to keep it going. A shift cover saves your streak if you miss a day.</p></div>
+  <h2>Practice your weak spots</h2>
+  <div class="list">${ws.map(w => `<div class="lrow"><span class="lt"><b>${w.o.id} ${esc(w.o.t)}</b><small>${Math.round(w.m * 100)}% mastered</small><span class="mini">${bar(w.m, DOMC[w.o.dom])}</span></span><button class="btn alt sm" data-act="drillobj" data-id="${w.o.id}" ${(QBYO[w.o.id] || []).length ? '' : 'disabled'}>Drill</button></div>`).join('')}</div>
+  <div class="row sec"><button class="btn alt sm" data-act="tab" data-t="learn">Exam map and notes</button><button class="btn alt sm" data-act="tab" data-t="play">More practice</button></div>`;
 };
 
 /* ============ CARDS ============ */
@@ -769,6 +821,8 @@ VIEWS.learn = () => {
   return `<h1 class="ttl">Learn</h1>
   <p class="sub">Notes for every ${esc(EX.code)} objective: the facts that get tested and the traps that catch people. Read one, then lock it in with its cards and questions.</p>
   <div class="row sec"><button class="btn alt sm" data-act="look">Search terms</button><button class="btn alt sm" data-act="my">My cards (${S.custom.length})</button><button class="btn alt sm" data-act="addcard">Log something I missed</button></div>
+  <div class="pan sec"><div class="row" style="justify-content:space-between"><h3>Exam map</h3><span class="muted" style="font-size:14px">Tap a square to study it</span></div>
+    <p class="muted" style="margin:4px 0 12px;font-size:14px">One square per ${esc(EX.code)} objective. It fills as you master its cards, answer its questions and read its notes. A dot means notes read.</p>${boardHtml()}</div>
   <div class="seg sec">${['all'].concat(D.DOMS.map(d => d.id)).map(k => `<button data-act="lf" data-k="${k}" aria-pressed="${f === k}">${k === 'all' ? 'All' : esc(DOMN[k])}</button>`).join('')}</div>
   <div style="margin-top:12px;display:grid;gap:8px">${os.map(o => { const m = objM(o.id); return `<button class="tile" data-act="obj" data-id="${o.id}" style="border-left:6px solid ${DOMC[o.dom]}"><div class="row" style="justify-content:space-between"><h3>${o.id} ${esc(o.t)}</h3><span class="muted" style="font-size:14px">${S.read[o.id] ? 'Read, ' : ''}${Math.round(m.m * 100)}%</span></div><p>${esc(o.full)}</p><div style="margin-top:8px">${bar(m.m, DOMC[o.dom])}</div></button>`; }).join('')}</div>`;
 };
@@ -814,9 +868,12 @@ VIEWS['learn:add'] = () => {
 };
 
 /* ============ PLAY ============ */
+const missionsPanel = () => { const ms = missions(); return `<div class="pan sec"><h3>Today’s missions</h3>
+    ${ms.map(m => { const v = Math.min(S.day[m[0]] || 0, m[1]), done = S.day.mis[m[0] + m[1]]; return `<div style="margin-top:10px"><div class="row" style="justify-content:space-between"><span>${done ? '✓ ' : ''}${esc(m[2])}</span><span class="muted">${m[0] === 'blitzBest' ? v : v + '/' + m[1]}</span></div>${bar(v / m[1], done ? 'var(--good)' : '')}</div>`; }).join('')}
+    <p class="muted" style="font-size:14px;margin:10px 0 0">Each one pays 40 XP. New ones every day.</p></div>`; };
 VIEWS.play = () => {
   const wkN = D.QS.filter(q => q.wk).length;
-  return `<h1 class="ttl">Play</h1><p class="sub">Every game pulls from the same exam content, so playing counts as studying.</p>
+  return `<h1 class="ttl">Practice</h1><p class="sub">Every game pulls from the same exam content, so playing counts as studying.</p>${missionsPanel()}
   <h2>Boss rematches</h2><p class="muted" style="margin-top:-4px">Practice fights. Right answers hit the boss, three in a row lands a critical hit, three mistakes and you\u2019re out.</p>
   <div class="grid2">${P.story.bosses.map(b => `<button class="tile" data-act="bossgo" data-id="${b.id}" style="border-color:${b.dom ? DOMC[b.dom] : 'var(--acc)'}"><div class="row" style="flex-wrap:nowrap">${sprite(b.boss)}<div><h3>${esc(b.name)}</h3><p>${b.dom ? esc(DOMN[b.dom]) : 'Every domain'}, ${b.hp} HP</p><p>${S.bosses[b.id] ? '\u2713 Defeated ' + S.bosses[b.id] + '\u00d7' : 'Not defeated yet'}</p></div></div></button>`).join('')}</div>
   <h2>Arcade</h2><div class="grid2">
@@ -1187,7 +1244,10 @@ const ACT = {
   exfinal:() => { closeSheet(); finishExam(false); },
   ai:d => askAI(d.k, d.id), gen:d => genQs(d.id), close:() => closeSheet(),
   /* campaigns */
-  camp:d => switchCampaign(d.id), campgo:d => { closeSheet(); confirmSwitch = true; switchCampaign(d.id).finally(() => { confirmSwitch = false; }); },
+  camp:d => { closeSheet(); switchCampaign(d.id); },
+  campsheet:() => sheet(`<div class="row" style="justify-content:space-between"><h3>Choose a campaign</h3><button class="btn alt sm" data-act="close">Close</button></div><p class="muted" style="font-size:14px;margin:6px 0 12px">Each campaign keeps its own progress.</p>${campBar()}`),
+  tab:d => goTab(d.t), actsel:d => { V.act = +d.n; render(); },
+  todaylab:d => { stopTimers(); V = {tab:'play', sub:null}; setHash('play'); startLab(d.id); }, campgo:d => { closeSheet(); confirmSwitch = true; switchCampaign(d.id).finally(() => { confirmSwitch = false; }); },
   /* hardware / network step types */
   sxcheck:() => sxCheck(), bnext:() => bossNext(),
   mxl:d => { const st = (SC() || {}).st; if (!st || st.done) return; const i = +d.i; if (st.asg[i] != null && st.cur !== i) { delete st.asg[i]; } st.cur = i; SFX.blip(); render(); },
@@ -1204,7 +1264,7 @@ const ACT = {
   rpgo:() => { const st = (SC() || {}).st; if (!st || st.done) return; st.go = true; render(); },
   rpans:d => rapidAns(+d.i),
   /* story */
-  storyhome:() => goTab('base'), storymap:() => { stopTimers(); V = {tab:'base', sub:'map'}; setHash('base'); render(); window.scrollTo(0, 0); },
+  storyhome:() => { stopTimers(); V = {tab:'base', sub:null, act:V.act}; setHash('base'); render(); window.scrollTo(0, 0); }, storymap:() => { stopTimers(); V = {tab:'base', sub:'map'}; setHash('base'); render(); window.scrollTo(0, 0); },
   mission:d => startMission(d.id),
   snextline:() => { V.ms.li++; SFX.blip(); render(); },
   sskip:() => { V.ms.li = NODE[V.ms.id].brief.length; render(); },
@@ -1277,8 +1337,8 @@ async function loadCampaign(id, first) {
   if (!S.set.exam) S.set.exam = EX.date || '';
   index(); buildOrder(); buildBadges();
   if (CAMP) try { localStorage.setItem(campKey(), CAMP.id); } catch (e) {}
-  if (first) { const t = location.hash.slice(1); V = {tab:TABS.includes(t) ? t : 'base', sub:null}; }
-  else { V = {tab:'base', sub:null}; setHash('base'); }
+  if (first) { const t = location.hash.slice(1); V = {tab:TABS.includes(t) ? t : 'today', sub:null}; }
+  else { V = {tab:'today', sub:null}; setHash('today'); }
   bindSync(); checkBadges(); render(); window.scrollTo(0, 0);
 }
 async function switchCampaign(id) {
