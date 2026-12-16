@@ -312,7 +312,7 @@ function buildBadges() {
   const bn = P.badgeNames || {}; BADGES.forEach(b => { if (bn[b[0]]) { b[1] = bn[b[0]][0] || b[1]; b[2] = bn[b[0]][1] || b[2]; } });
 }
 function checkBadges() { BADGES.forEach(b => { if (!S.badges[b[0]] && b[3]()) { S.badges[b[0]] = Date.now(); setTimeout(() => { toast('Badge unlocked: ' + b[1]); SFX.win(); }, 400); } }); }
-function badgeSvg(b, on) { return `<div class="badge ${on ? '' : 'off'}" title="${esc(b[2])}"><svg viewBox="0 0 52 56"><path d="M26 2l22 12v28L26 54 4 42V14z" fill="${on ? 'var(--acc)' : 'var(--pan)'}" stroke="${on ? 'var(--acc-sh)' : 'var(--line)'}" stroke-width="3"/><text x="26" y="35" text-anchor="middle" font-family="VT323,monospace" font-size="20" fill="${on ? 'var(--acc-ink)' : 'var(--dim)'}">${esc(b[1].replace(/[^A-Za-z0-9 ]/g, '').split(' ').map(w => w[0]).join('').slice(0, 3).toUpperCase())}</text></svg><span>${esc(b[1])}</span></div>`; }
+function badgeSvg(b, on) { return `<div class="badge ${on ? '' : 'off'}" title="${esc(b[2])}"><svg aria-hidden="true" viewBox="0 0 52 56"><path d="M26 2l22 12v28L26 54 4 42V14z" fill="${on ? 'var(--acc)' : 'var(--pan)'}" stroke="${on ? 'var(--acc-sh)' : 'var(--line)'}" stroke-width="3"/><text x="26" y="35" text-anchor="middle" font-family="VT323,monospace" font-size="20" fill="${on ? 'var(--acc-ink)' : 'var(--dim)'}">${esc(b[1].replace(/[^A-Za-z0-9 ]/g, '').split(' ').map(w => w[0]).join('').slice(0, 3).toUpperCase())}</text></svg><span>${esc(b[1])}</span></div>`; }
 
 /* ============ SRS + mastery ============ */
 const INT = [0, 1, 2, 4, 7, 12, 20, 35];
@@ -362,7 +362,7 @@ function sprite(key, cls = 'sprite') {
   return `<svg class="${cls}" viewBox="0 0 12 12" shape-rendering="crispEdges" aria-hidden="true">${r}</svg>`;
 }
 const portrait = who => { const c = P.cast[who] || {}; return `<div class="pt av" style="--c:${c.color || 'var(--acc)'}" aria-hidden="true">${esc((c.name || who || '?').trim()[0])}</div>`; };
-const heart = on => `<svg viewBox="0 0 24 24" fill="${on ? 'var(--bad)' : 'none'}" stroke="var(--bad)" stroke-width="2"><path d="M12 21s-8-5-8-11a4.5 4.5 0 0 1 8-3 4.5 4.5 0 0 1 8 3c0 6-8 11-8 11z"/></svg>`;
+const heart = on => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${on ? 'var(--bad)' : 'none'}" stroke="var(--bad)" stroke-width="2"><path d="M12 21s-8-5-8-11a4.5 4.5 0 0 1 8-3 4.5 4.5 0 0 1 8 3c0 6-8 11-8 11z"/></svg>`;
 const BOSS = id => P.story.bosses.find(b => b.id === id);
 
 /* ============ routing ============ */
@@ -802,7 +802,7 @@ function boardHtml() {
       <div class="cells">${os.map(o => { const m = objM(o.id).m; return `<button class="cell ${S.read[o.id] ? 'rd' : ''}" data-act="obj" data-id="${o.id}" title="${esc(o.id + ' ' + o.t + ': ' + Math.round(m * 100) + '%')}" aria-label="${esc(o.id + ' ' + o.t + ', ' + Math.round(m * 100) + ' percent mastered')}"><i style="height:${Math.max(4, Math.round(m * 100))}%;background:${DOMC[d.id]};opacity:${.3 + m * .6}"></i><b>${o.id}</b></button>`; }).join('')}</div></div>`;
   }).join('')}</div>`;
 }
-const ICO = {spk:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>', mute:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>', check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>', play:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>', lock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>', bolt:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>', chev:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>', flame:'<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c1 4-3 5-3 9a3 3 0 0 0 6 0c0-1-.5-2-1-3 3 1 5 4 5 7a7 7 0 0 1-14 0c0-6 7-8 7-13z"/></svg>', flask:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7.5 15h9"/></svg>', cards:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="3" width="14" height="16" rx="2"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/></svg>'};
+const ICO = {spk:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>', mute:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>', check:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>', play:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>', lock:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>', bolt:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>', chev:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>', flame:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c1 4-3 5-3 9a3 3 0 0 0 6 0c0-1-.5-2-1-3 3 1 5 4 5 7a7 7 0 0 1-14 0c0-6 7-8 7-13z"/></svg>', flask:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7.5 15h9"/></svg>', cards:'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="3" width="14" height="16" rx="2"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/></svg>'};
 
 const mNum = n => ORDER.filter(x => x.kind === 'm' && x.idx <= n.idx).length;
 function pathNode(n) {
@@ -1261,7 +1261,9 @@ function buildExam(n) {
   const tw = D.DOMS.reduce((a, d) => a + d.w, 0);
   const raw = D.DOMS.map(d => n * d.w / tw), cnt = raw.map(Math.floor); let left = n - cnt.reduce((a, b) => a + b, 0);
   raw.map((r, i) => [r - cnt[i], i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (left > 0) { cnt[i]++; left--; } });
-  D.DOMS.forEach((d, k) => { shuffle(pools[d.id]); ids = ids.concat(pools[d.id].slice(0, cnt[k])); });
+  /* questions never seen in a mock come first, then the ones seen longest ago, so a retake repeats as little as the pool allows */
+  const seen = id => (S.qs[id] && S.qs[id].t) || 0;
+  D.DOMS.forEach((d, k) => { const pl = shuffle(pools[d.id]).sort((a, b) => seen(a) - seen(b)); ids = ids.concat(pl.slice(0, cnt[k])); });
   return shuffle(ids.slice(0, n));
 }
 function startExam(mode) {
@@ -1604,6 +1606,8 @@ function campBar() {
     }
     await loadCampaign(id, true);
     connectCaps();
+    /* ask the browser to keep saved progress even when the device runs low on space */
+    try { if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {}); } catch (e) {}
   } catch (e) {
     VIEW.innerHTML = `<div class="pan" style="margin-top:12vh;text-align:center"><h1 class="ttl" style="color:var(--bad)">Couldn’t load the study data</h1><p class="sub" style="margin-inline:auto">Check your connection and reload the page.</p></div>`;
     console.error(e);

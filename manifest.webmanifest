@@ -2,6 +2,12 @@
  "name": "Bedrock: First Shift",
  "short_name": "Bedrock",
  "description": "Story-driven A+ study game (Core 1 and Core 2).",
+ "id": "./",
+ "lang": "en",
+ "dir": "ltr",
+ "categories": [
+  "education"
+ ],
  "start_url": "./",
  "scope": "./",
  "display": "standalone",
