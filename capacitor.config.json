@@ -1,0 +1,11 @@
+{
+  "appId": "io.github.devnumber9coder.bedrock",
+  "appName": "Bedrock",
+  "webDir": "www",
+  "backgroundColor": "#120c05",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

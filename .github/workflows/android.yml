@@ -1,0 +1,60 @@
+name: Android build
+
+# Every pull request and push to main builds a test APK you can install on your phone.
+# "Run workflow" on the Actions tab builds the signed bundle (.aab) for Google Play.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+      - run: npm run android:sync
+
+      - name: Build test APK
+        if: github.event_name != 'workflow_dispatch'
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          name: bedrock-test-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Build signed Play bundle
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.BEDROCK_KEYSTORE_BASE64 }}
+          BEDROCK_KEYSTORE_PASSWORD: ${{ secrets.BEDROCK_KEYSTORE_PASSWORD }}
+          BEDROCK_KEY_ALIAS: ${{ secrets.BEDROCK_KEY_ALIAS }}
+          BEDROCK_KEY_PASSWORD: ${{ secrets.BEDROCK_KEY_PASSWORD }}
+          BEDROCK_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "Add the BEDROCK_KEYSTORE_BASE64 secret first (see ANDROID.md)"; exit 1; fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          export BEDROCK_KEYSTORE="$RUNNER_TEMP/upload.jks"
+          ./gradlew --no-daemon bundleRelease
+          rm -f "$RUNNER_TEMP/upload.jks"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: bedrock-play-bundle
+          path: android/app/build/outputs/bundle/release/app-release.aab
